@@ -1,0 +1,626 @@
+<%# --- File: views/librarian_dashboard.ejs --- %>
+<%# Librarian/Admin dashboard. Admin-only panels (Catalog, Members, Staff) are hidden from Librarians. %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LMS — Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
+</head>
+<body class="dashboard-page">
+
+  <!-- ── Sidebar ─────────────────────────────────────────────────────── -->
+  <aside class="sidebar">
+    <div class="sidebar-logo">◈ Bibliotheque</div>
+    <nav class="sidebar-nav">
+      <div class="sidebar-section-label">Library</div>
+      <button class="sidebar-link active" data-panel="transactions"><span class="sidebar-icon">📋</span> Active Loans</button>
+      <button class="sidebar-link" data-panel="checkout"><span class="sidebar-icon">📤</span> Checkout Book</button>
+      <button class="sidebar-link" data-panel="return"><span class="sidebar-icon">📥</span> Return Book</button>
+
+      <div class="sidebar-section-label admin-only-nav hidden">Admin</div>
+      <button class="sidebar-link admin-only-nav hidden" data-panel="catalog"><span class="sidebar-icon">📚</span> Catalog</button>
+      <button class="sidebar-link admin-only-nav hidden" data-panel="members"><span class="sidebar-icon">🪪</span> Members</button>
+      <button class="sidebar-link admin-only-nav hidden" data-panel="staff"><span class="sidebar-icon">👥</span> Staff</button>
+    </nav>
+    <div class="sidebar-footer">
+      <div id="sidebarUser" class="sidebar-user"></div>
+      <button id="logoutBtn" class="btn btn-ghost btn-sm">Logout</button>
+    </div>
+  </aside>
+
+  <!-- ── Main content ─────────────────────────────────────────────────── -->
+  <div class="dashboard-body">
+    <header class="dash-header">
+      <h1 id="panelTitle" class="dash-title">Active Loans</h1>
+      <div class="dash-header-actions">
+        <button id="refreshBtn" class="btn btn-outline btn-sm">↻ Refresh</button>
+        <a href="/catalog" target="_blank" class="btn btn-outline btn-sm">View Catalog ↗</a>
+      </div>
+    </header>
+
+    <div id="globalAlert" class="alert hidden" role="status"></div>
+
+    <!-- ═══ Active Transactions ═══════════════════════════════════════════ -->
+    <section id="panel-transactions" class="dash-panel">
+      <div class="panel-toolbar">
+        <label class="search-bar-toggle"><input type="checkbox" id="overdueFilter" /> Show overdue only</label>
+        <span id="transactionCount" class="count-badge"></span>
+      </div>
+      <div class="table-wrapper">
+        <table class="data-table">
+          <thead><tr><th>Book</th><th>ISBN</th><th>Member</th><th>Checkout Date</th><th>Due Date</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody id="transactionBody"><tr><td colspan="7" class="table-loading">Loading…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══ Checkout ═════════════════════════════════════════════════════ -->
+    <section id="panel-checkout" class="dash-panel hidden">
+      <div class="form-card">
+        <h2 class="form-card-title">Check Out a Book</h2>
+        <p class="form-card-desc">Enter the Book ID and Member ID to process a checkout. Availability and eligibility are verified automatically.</p>
+        <div id="checkoutAlert" class="alert hidden"></div>
+        <form id="checkoutForm" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="coBookId">Book ID <span class="req">*</span></label>
+            <input type="text" id="coBookId" class="form-input" placeholder="MongoDB ObjectId of the book" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="coMemberId">Member ID <span class="req">*</span></label>
+            <input type="text" id="coMemberId" class="form-input" placeholder="MongoDB ObjectId of the member" required />
+            <small class="form-hint">Find the Member ID in the Members panel, or click "Copy ID" next to a member in the Members table.</small>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Process Checkout</button>
+            <button type="reset" class="btn btn-ghost">Clear</button>
+          </div>
+        </form>
+        <div id="checkoutResult" class="result-card hidden"></div>
+      </div>
+    </section>
+
+    <!-- ═══ Return ═══════════════════════════════════════════════════════ -->
+    <section id="panel-return" class="dash-panel hidden">
+      <div class="form-card">
+        <h2 class="form-card-title">Process a Return</h2>
+        <p class="form-card-desc">Click the Return button on any row in Active Loans to auto-fill the Transaction ID, then confirm below.</p>
+        <div id="returnAlert" class="alert hidden"></div>
+        <form id="returnForm" novalidate>
+          <div class="form-group">
+            <label class="form-label" for="retTransactionId">Transaction ID <span class="req">*</span></label>
+            <input type="text" id="retTransactionId" class="form-input" placeholder="MongoDB ObjectId of the transaction" required />
+            <small class="form-hint">Click "Return" on any row in Active Loans to auto-fill this.</small>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="retNotes">Notes (optional)</label>
+            <textarea id="retNotes" class="form-input form-textarea" placeholder="e.g. Returned with minor cover damage" rows="3"></textarea>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Process Return</button>
+            <button type="reset" class="btn btn-ghost">Clear</button>
+          </div>
+        </form>
+        <div id="returnResult" class="result-card hidden"></div>
+      </div>
+    </section>
+
+    <!-- ═══ Catalog — Admin only ══════════════════════════════════════════ -->
+    <section id="panel-catalog" class="dash-panel hidden">
+      <div class="form-card">
+        <h2 class="form-card-title">Add New Book <span class="role-badge">Admin only</span></h2>
+        <div id="addBookAlert" class="alert hidden"></div>
+        <form id="addBookForm" novalidate>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="bIsbn">ISBN <span class="req">*</span></label>
+              <input type="text" id="bIsbn" class="form-input" required placeholder="e.g. 978-0-06-112008-4" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="bCopies">Total Copies <span class="req">*</span></label>
+              <input type="number" id="bCopies" class="form-input" required min="1" placeholder="e.g. 3" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="bTitle">Title <span class="req">*</span></label>
+            <input type="text" id="bTitle" class="form-input" required placeholder="Book title" />
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="bAuthor">Author <span class="req">*</span></label>
+              <input type="text" id="bAuthor" class="form-input" required placeholder="Author name" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="bGenre">Genre</label>
+              <input type="text" id="bGenre" class="form-input" placeholder="e.g. Fiction" />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label class="form-label" for="bPublisher">Publisher</label>
+              <input type="text" id="bPublisher" class="form-input" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="bYear">Publication Year</label>
+              <input type="number" id="bYear" class="form-input" placeholder="e.g. 2023" />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Add to Catalog</button>
+            <button type="reset" class="btn btn-ghost">Clear</button>
+          </div>
+        </form>
+        <div id="addBookResult" class="result-card hidden"></div>
+      </div>
+    </section>
+
+    <!-- ═══ Members — Admin only ══════════════════════════════════════════ -->
+    <section id="panel-members" class="dash-panel hidden">
+      <div class="subtab-bar">
+        <button class="subtab active" data-subtab="member-list">All Members</button>
+        <button class="subtab" data-subtab="member-create">Issue Library Card</button>
+        <button class="subtab" data-subtab="member-request">Requests</button>
+      </div>
+
+      <div id="subtab-member-list" class="subtab-panel">
+        <div class="panel-toolbar">
+          <span class="form-hint">All registered library members and their current status.</span>
+          <span id="memberCount" class="count-badge"></span>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Member #</th><th>Username</th><th>Email</th><th>Status</th><th>Limit</th><th>Expiry</th><th>Actions</th></tr></thead>
+            <tbody id="memberBody"><tr><td colspan="7" class="table-loading">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="subtab-member-create" class="subtab-panel hidden">
+        <div class="form-card">
+          <h2 class="form-card-title">Issue a Library Card</h2>
+          <p class="form-card-desc">Select a registered Patron account and issue them a Member record (library card). Only patrons without an existing card are shown in the dropdown.</p>
+          <div id="createMemberAlert" class="alert hidden"></div>
+          <form id="createMemberForm" novalidate>
+            <div class="form-group">
+              <label class="form-label" for="mUserId">Patron Account <span class="req">*</span></label>
+              <select id="mUserId" class="form-input" required>
+                <option value="">— Loading patrons… —</option>
+              </select>
+              <small class="form-hint">Only Patron-role users without an existing card are listed.</small>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="mCheckoutLimit">Checkout Limit</label>
+                <input type="number" id="mCheckoutLimit" class="form-input" value="5" min="1" max="20" />
+                <small class="form-hint">Max books at once. Default: 5.</small>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="mExpiry">Membership Expiry</label>
+                <input type="date" id="mExpiry" class="form-input" />
+                <small class="form-hint">Leave blank for no expiry.</small>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="mPhone">Phone (optional)</label>
+              <input type="text" id="mPhone" class="form-input" placeholder="e.g. +91 98765 43210" />
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Issue Library Card</button>
+              <button type="reset" class="btn btn-ghost">Clear</button>
+            </div>
+          </form>
+          <div id="createMemberResult" class="result-card hidden"></div>
+        </div>
+      </div>
+
+      <div id="subtab-member-request" class="subtab-panel hidden">
+        <div class="panel-toolbar">
+          <span class="form-hint">All membership requests.</span>
+          <span id="memberCount" class="count-badge"></span>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Username</th>
+                <th>Email</th>
+                <th>Limit</th>
+                <th>Expiry</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+
+            <tbody id="memberBody">
+              <tr>
+                <td colspan="7" class="table-loading">Loading…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ Staff — Admin only ════════════════════════════════════════════ -->
+    <section id="panel-staff" class="dash-panel hidden">
+      <div class="subtab-bar">
+        <button class="subtab active" data-subtab="staff-list">All Staff</button>
+        <button class="subtab" data-subtab="staff-create">Add Staff Account</button>
+      </div>
+
+      <div id="subtab-staff-list" class="subtab-panel">
+        <div class="panel-toolbar">
+          <span class="form-hint">All Librarian and Admin accounts in the system.</span>
+          <span id="staffCount" class="count-badge"></span>
+        </div>
+        <div class="table-wrapper">
+          <table class="data-table">
+            <thead><tr><th>Username</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+            <tbody id="staffBody"><tr><td colspan="6" class="table-loading">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="subtab-staff-create" class="subtab-panel hidden">
+        <div class="form-card">
+          <h2 class="form-card-title">Add Staff Account <span class="role-badge">Admin only</span></h2>
+          <p class="form-card-desc">Create a new Librarian or Admin account. The account is active immediately and the staff member can log in with these credentials.</p>
+          <div id="createStaffAlert" class="alert hidden"></div>
+          <form id="createStaffForm" novalidate>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="sUsername">Username <span class="req">*</span></label>
+                <input type="text" id="sUsername" class="form-input" required placeholder="e.g. librarian_sarah" minlength="3" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="sRole">Role <span class="req">*</span></label>
+                <select id="sRole" class="form-input" required>
+                  <option value="Librarian">Librarian</option>
+                  <option value="Admin">Admin</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="sEmail">Email <span class="req">*</span></label>
+              <input type="email" id="sEmail" class="form-input" required placeholder="staff@library.com" />
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label class="form-label" for="sPassword">Password <span class="req">*</span></label>
+                <div class="input-wrapper">
+                  <input type="password" id="sPassword" class="form-input" required placeholder="Min. 6 characters" minlength="6" />
+                  <button type="button" class="toggle-pw" onclick="togglePw('sPassword')" aria-label="Show password">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="sPasswordConfirm">Confirm Password <span class="req">*</span></label>
+                <input type="password" id="sPasswordConfirm" class="form-input" required placeholder="Repeat password" />
+                <small id="staffPwHint" class="form-hint"></small>
+              </div>
+            </div>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Create Staff Account</button>
+              <button type="reset" class="btn btn-ghost">Clear</button>
+            </div>
+          </form>
+          <div id="createStaffResult" class="result-card hidden"></div>
+        </div>
+      </div>
+    </section>
+
+  </div><!-- /.dashboard-body -->
+
+  <style>
+    .sidebar-section-label { font-size:.65rem; font-weight:600; text-transform:uppercase; letter-spacing:.08em; color:rgba(255,255,255,.3); padding:14px 14px 4px; margin-top:4px; }
+    .subtab-bar { display:flex; gap:4px; margin-bottom:20px; border-bottom:1.5px solid var(--border); }
+    .subtab { padding:8px 18px; background:none; border:none; font-size:.875rem; color:var(--ink-3); cursor:pointer; border-bottom:2px solid transparent; margin-bottom:-1.5px; transition:color var(--transition),border-color var(--transition); }
+    .subtab:hover { color:var(--ink); }
+    .subtab.active { color:var(--accent); border-bottom-color:var(--accent); font-weight:500; }
+    .subtab-panel.hidden { display:none; }
+    .btn-activate   { color:var(--success); border-color:rgba(45,106,79,.3); }
+    .btn-activate:hover { background:var(--success-bg); }
+    .btn-deactivate { color:var(--error); border-color:rgba(155,35,53,.3); }
+    .btn-deactivate:hover { background:var(--error-bg); }
+    .pill { display:inline-block; padding:2px 10px; border-radius:999px; font-size:.72rem; font-weight:600; }
+    .pill-active    { background:var(--success-bg); color:var(--success); }
+    .pill-suspended { background:var(--error-bg); color:var(--error); }
+    .pill-expired   { background:var(--parchment-3); color:var(--ink-3); }
+    .pill-on  { background:var(--success-bg); color:var(--success); }
+    .pill-off { background:var(--parchment-3); color:var(--ink-3); }
+  </style>
+
+  <script>
+    const token   = localStorage.getItem('lms_token');
+    const userRaw = localStorage.getItem('lms_user');
+    const user    = userRaw ? JSON.parse(userRaw) : null;
+
+    if (!token || !user || user.role === 'Patron') window.location.href = '/login';
+
+    const isAdmin = user?.role === 'Admin';
+    if (isAdmin) document.querySelectorAll('.admin-only-nav').forEach(el => el.classList.remove('hidden'));
+
+    document.getElementById('sidebarUser').innerHTML =
+      `<strong>${user?.username || ''}</strong><br/><span class="role-chip">${user?.role || ''}</span>`;
+    document.getElementById('logoutBtn').addEventListener('click', () => { localStorage.clear(); window.location.href = '/login'; });
+
+    async function apiCall(url, method = 'GET', body = null) {
+      const opts = { method, headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` } };
+      if (body) opts.body = JSON.stringify(body);
+      const res = await fetch(url, opts);
+      return { ok: res.ok, data: await res.json() };
+    }
+
+    const panelTitles = { transactions:'Active Loans', checkout:'Checkout Book', return:'Return Book', catalog:'Catalog Management', members:'Member Management', staff:'Staff Management' };
+
+    document.querySelectorAll('.sidebar-link').forEach(link => {
+      link.addEventListener('click', () => {
+        const panel = link.dataset.panel;
+        document.querySelectorAll('.sidebar-link').forEach(l => l.classList.remove('active'));
+        document.querySelectorAll('.dash-panel').forEach(p => p.classList.add('hidden'));
+        link.classList.add('active');
+        document.getElementById(`panel-${panel}`).classList.remove('hidden');
+        document.getElementById('panelTitle').textContent = panelTitles[panel];
+        if (panel === 'transactions') loadTransactions();
+        if (panel === 'members') { loadMembers(); loadPatronsDropdown(); }
+        if (panel === 'staff') loadStaff();
+      });
+    });
+
+    document.querySelectorAll('.subtab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        const key = tab.dataset.subtab;
+        const parent = tab.closest('.dash-panel');
+        parent.querySelectorAll('.subtab').forEach(t => t.classList.remove('active'));
+        parent.querySelectorAll('.subtab-panel').forEach(p => p.classList.add('hidden'));
+        tab.classList.add('active');
+        document.getElementById(`subtab-${key}`).classList.remove('hidden');
+      });
+    });
+
+    // ── Transactions ──────────────────────────────────────────────────────
+    async function loadTransactions() {
+      const overdueOnly = document.getElementById('overdueFilter').checked;
+      const tbody = document.getElementById('transactionBody');
+      tbody.innerHTML = '<tr><td colspan="7" class="table-loading">Loading…</td></tr>';
+      try {
+        const { ok, data } = await apiCall(`/api/transactions/active${overdueOnly ? '?overdue=true' : ''}`);
+        if (!ok) throw new Error(data.message);
+        document.getElementById('transactionCount').textContent = `${data.count} records`;
+        if (!data.transactions.length) { tbody.innerHTML = '<tr><td colspan="7" class="table-empty">No active transactions found.</td></tr>'; return; }
+        tbody.innerHTML = data.transactions.map(tx => {
+          const due = new Date(tx.dueDate), isOver = due < new Date();
+          const uname = tx.member_id?.user_id?.username || tx.member_id?._id || '—';
+          return `<tr class="${isOver?'row-overdue':''}">
+            <td><strong>${escHtml(tx.book_id?.title||'—')}</strong></td>
+            <td class="mono">${escHtml(tx.book_id?.isbn||'—')}</td>
+            <td>${escHtml(uname)}</td>
+            <td>${fmtDate(tx.checkoutDate)}</td>
+            <td class="${isOver?'overdue-cell':''}">${fmtDate(tx.dueDate)}${isOver?' ⚠':''}</td>
+            <td><span class="badge ${isOver?'badge-overdue':'badge-active'}">${isOver?'Overdue':'Active'}</span></td>
+            <td><button class="btn btn-sm btn-outline" onclick="prefillReturn('${tx._id}')">Return</button></td>
+          </tr>`;
+        }).join('');
+      } catch(err) { tbody.innerHTML = `<tr><td colspan="7" class="table-error">Error: ${err.message}</td></tr>`; }
+    }
+
+    document.getElementById('overdueFilter').addEventListener('change', loadTransactions);
+    document.getElementById('refreshBtn').addEventListener('click', () => {
+      const id = document.querySelector('.dash-panel:not(.hidden)')?.id;
+      if (id === 'panel-transactions') loadTransactions();
+      else if (id === 'panel-members') { loadMembers(); loadPatronsDropdown(); }
+      else if (id === 'panel-staff')   loadStaff();
+    });
+
+    function prefillReturn(txId) {
+      document.querySelector('[data-panel="return"]').click();
+      document.getElementById('retTransactionId').value = txId;
+    }
+
+    // ── Checkout ──────────────────────────────────────────────────────────
+    document.getElementById('checkoutForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const book_id = document.getElementById('coBookId').value.trim();
+      const member_id = document.getElementById('coMemberId').value.trim();
+      const alertEl = document.getElementById('checkoutAlert'), resultEl = document.getElementById('checkoutResult');
+      if (!book_id || !member_id) { showAlert(alertEl,'Both IDs are required.','error'); return; }
+      try {
+        const { ok, data } = await apiCall('/api/transactions/checkout','POST',{ book_id, member_id });
+        if (!ok) { showAlert(alertEl, data.message,'error'); return; }
+        showAlert(alertEl, data.message,'success');
+        const tx = data.transaction;
+        resultEl.innerHTML = `<h4>Checkout successful</h4><p><strong>Book:</strong> ${escHtml(tx?.book_id?.title||book_id)}</p><p><strong>Transaction ID:</strong> <code>${tx?._id}</code></p><p><strong>Due Date:</strong> ${fmtDate(tx?.dueDate)}</p>`;
+        resultEl.classList.remove('hidden'); e.target.reset();
+      } catch { showAlert(alertEl,'Network error.','error'); }
+    });
+
+    // ── Return ────────────────────────────────────────────────────────────
+    document.getElementById('returnForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const transaction_id = document.getElementById('retTransactionId').value.trim();
+      const notes = document.getElementById('retNotes').value.trim();
+      const alertEl = document.getElementById('returnAlert'), resultEl = document.getElementById('returnResult');
+      if (!transaction_id) { showAlert(alertEl,'Transaction ID is required.','error'); return; }
+      try {
+        const { ok, data } = await apiCall('/api/transactions/return','POST',{ transaction_id, notes });
+        if (!ok) { showAlert(alertEl, data.message,'error'); return; }
+        showAlert(alertEl, data.message,'success');
+        resultEl.innerHTML = `<h4>Return successful</h4><p><strong>Transaction ID:</strong> <code>${escHtml(transaction_id)}</code></p><p><strong>Returned on:</strong> ${fmtDate(data.transaction?.returnDate)}</p>`;
+        resultEl.classList.remove('hidden'); e.target.reset();
+      } catch { showAlert(alertEl,'Network error.','error'); }
+    });
+
+    // ── Add Book ──────────────────────────────────────────────────────────
+    document.getElementById('addBookForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertEl = document.getElementById('addBookAlert'), resultEl = document.getElementById('addBookResult');
+      const payload = { isbn: document.getElementById('bIsbn').value.trim(), title: document.getElementById('bTitle').value.trim(), author: document.getElementById('bAuthor').value.trim(), genre: document.getElementById('bGenre').value.trim(), publisher: document.getElementById('bPublisher').value.trim(), publicationYear: parseInt(document.getElementById('bYear').value)||undefined, totalCopies: parseInt(document.getElementById('bCopies').value) };
+      try {
+        const { ok, data } = await apiCall('/api/books','POST', payload);
+        if (!ok) { showAlert(alertEl, data.message,'error'); return; }
+        showAlert(alertEl, `"${data.book.title}" added to catalog.`,'success');
+        resultEl.innerHTML = `<h4>Book added</h4><p><strong>Title:</strong> ${escHtml(data.book.title)}</p><p><strong>ISBN:</strong> ${escHtml(data.book.isbn)}</p><p><strong>Available Copies:</strong> ${data.book.availableCopies}</p>`;
+        resultEl.classList.remove('hidden'); e.target.reset();
+      } catch { showAlert(alertEl,'Network error.','error'); }
+    });
+
+    // ── Members ───────────────────────────────────────────────────────────
+    async function loadMembers() {
+      const tbody = document.getElementById('memberBody');
+      tbody.innerHTML = '<tr><td colspan="7" class="table-loading">Loading…</td></tr>';
+      try {
+        const { ok, data } = await apiCall('/api/admin/members');
+        if (!ok) throw new Error(data.message);
+        document.getElementById('memberCount').textContent = `${data.members.length} members`;
+        if (!data.members.length) { tbody.innerHTML = '<tr><td colspan="7" class="table-empty">No members yet. Use "Issue Library Card" to create one.</td></tr>'; return; }
+        tbody.innerHTML = data.members.map(m => {
+          const sc = { Active:'pill-active', Suspended:'pill-suspended', Expired:'pill-expired' }[m.membershipStatus]||'';
+          return `<tr>
+            <td class="mono">${escHtml(m.membershipNumber||'—')}</td>
+            <td><strong>${escHtml(m.user_id?.username||'—')}</strong></td>
+            <td>${escHtml(m.user_id?.email||'—')}</td>
+            <td><span class="pill ${sc}">${m.membershipStatus}</span></td>
+            <td>${m.checkoutLimit}</td>
+            <td>${m.membershipExpiryDate ? fmtDate(m.membershipExpiryDate) : '—'}</td>
+            <td style="display:flex;gap:6px;flex-wrap:wrap">
+              ${m.membershipStatus !== 'Active'
+                ? `<button class="btn btn-sm btn-outline btn-activate" onclick="setMemberStatus('${m._id}','Active')">Activate</button>`
+                : `<button class="btn btn-sm btn-outline btn-deactivate" onclick="setMemberStatus('${m._id}','Suspended')">Suspend</button>`}
+              <button class="btn btn-sm btn-outline" onclick="copyId('${m._id}','Member ID')">Copy ID</button>
+            </td>
+          </tr>`;
+        }).join('');
+      } catch(err) { tbody.innerHTML = `<tr><td colspan="7" class="table-error">Error: ${err.message}</td></tr>`; }
+    }
+
+    async function setMemberStatus(id, status) {
+      try {
+        const { ok, data } = await apiCall(`/api/admin/members/${id}`,'PATCH',{ membershipStatus: status });
+        if (!ok) { alert(data.message); return; }
+        loadMembers();
+      } catch { alert('Network error.'); }
+    }
+
+    async function loadPatronsDropdown() {
+      const sel = document.getElementById('mUserId');
+      sel.innerHTML = '<option value="">Loading…</option>';
+      try {
+        const { ok, data } = await apiCall('/api/admin/patrons');
+        if (!ok) throw new Error(data.message);
+        const eligible = data.patrons.filter(p => !p.hasMember);
+        if (!eligible.length) { sel.innerHTML = '<option value="">— All patrons already have cards —</option>'; return; }
+        sel.innerHTML = '<option value="">— Select a patron —</option>' +
+          eligible.map(p => `<option value="${p._id}">${escHtml(p.username)} (${escHtml(p.email)})</option>`).join('');
+      } catch(err) { sel.innerHTML = `<option value="">Error: ${err.message}</option>`; }
+    }
+
+    document.getElementById('createMemberForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertEl = document.getElementById('createMemberAlert'), resultEl = document.getElementById('createMemberResult');
+      const user_id = document.getElementById('mUserId').value;
+      if (!user_id) { showAlert(alertEl,'Please select a patron.','error'); return; }
+      const payload = { user_id, checkoutLimit: parseInt(document.getElementById('mCheckoutLimit').value)||5, membershipExpiryDate: document.getElementById('mExpiry').value||undefined, phone: document.getElementById('mPhone').value.trim()||undefined };
+      try {
+        const { ok, data } = await apiCall('/api/admin/members','POST', payload);
+        if (!ok) { showAlert(alertEl, data.message,'error'); return; }
+        showAlert(alertEl, data.message,'success');
+        const m = data.member;
+        resultEl.innerHTML = `<h4>Library card issued</h4>
+          <p><strong>Patron:</strong> ${escHtml(m.user_id?.username||user_id)}</p>
+          <p><strong>Membership #:</strong> ${escHtml(m.membershipNumber)}</p>
+          <p><strong>Member ID:</strong> <code>${m._id}</code></p>
+          <p style="margin-top:8px;font-size:.8rem;color:var(--ink-3)">Share this Member ID with the patron — they need it to request checkouts from the catalog.</p>`;
+        resultEl.classList.remove('hidden');
+        e.target.reset();
+        loadPatronsDropdown();
+      } catch { showAlert(alertEl,'Network error.','error'); }
+    });
+
+    // ── Staff ─────────────────────────────────────────────────────────────
+    async function loadStaff() {
+      const tbody = document.getElementById('staffBody');
+      tbody.innerHTML = '<tr><td colspan="6" class="table-loading">Loading…</td></tr>';
+      try {
+        const { ok, data } = await apiCall('/api/admin/staff');
+        if (!ok) throw new Error(data.message);
+        document.getElementById('staffCount').textContent = `${data.staff.length} accounts`;
+        if (!data.staff.length) { tbody.innerHTML = '<tr><td colspan="6" class="table-empty">No staff accounts found.</td></tr>'; return; }
+        tbody.innerHTML = data.staff.map(s => {
+          const isSelf = s._id === user._id;
+          const roleBadge = s.role === 'Admin'
+            ? `<span class="role-badge" style="background:rgba(139,58,42,.12);color:var(--accent)">Admin</span>`
+            : `<span class="role-badge">Librarian</span>`;
+          return `<tr>
+            <td><strong>${escHtml(s.username)}</strong>${isSelf?' <span style="font-size:.72rem;color:var(--ink-3)">(you)</span>':''}</td>
+            <td>${escHtml(s.email)}</td>
+            <td>${roleBadge}</td>
+            <td><span class="pill ${s.isActive?'pill-on':'pill-off'}">${s.isActive?'Active':'Inactive'}</span></td>
+            <td>${fmtDate(s.createdAt)}</td>
+            <td>${isSelf ? '<span style="font-size:.8rem;color:var(--ink-3)">—</span>' :
+              s.isActive
+                ? `<button class="btn btn-sm btn-outline btn-deactivate" onclick="toggleStaff('${s._id}')">Deactivate</button>`
+                : `<button class="btn btn-sm btn-outline btn-activate" onclick="toggleStaff('${s._id}')">Activate</button>`}</td>
+          </tr>`;
+        }).join('');
+      } catch(err) { tbody.innerHTML = `<tr><td colspan="6" class="table-error">Error: ${err.message}</td></tr>`; }
+    }
+
+    async function toggleStaff(id) {
+      try {
+        const { ok, data } = await apiCall(`/api/admin/staff/${id}/toggle`,'PATCH');
+        if (!ok) { alert(data.message); return; }
+        loadStaff();
+      } catch { alert('Network error.'); }
+    }
+
+    document.getElementById('sPasswordConfirm').addEventListener('input', function() {
+      const pw = document.getElementById('sPassword').value, hint = document.getElementById('staffPwHint');
+      if (!this.value) { hint.textContent = ''; return; }
+      hint.textContent = this.value === pw ? '✓ Passwords match' : '✗ Passwords do not match';
+      hint.style.color = this.value === pw ? 'var(--success)' : 'var(--error)';
+    });
+
+    document.getElementById('createStaffForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const alertEl = document.getElementById('createStaffAlert'), resultEl = document.getElementById('createStaffResult');
+      const username = document.getElementById('sUsername').value.trim();
+      const email    = document.getElementById('sEmail').value.trim();
+      const password = document.getElementById('sPassword').value;
+      const confirm  = document.getElementById('sPasswordConfirm').value;
+      const role     = document.getElementById('sRole').value;
+      if (!username||!email||!password||!confirm) { showAlert(alertEl,'All fields are required.','error'); return; }
+      if (password.length < 6) { showAlert(alertEl,'Password must be at least 6 characters.','error'); return; }
+      if (password !== confirm) { showAlert(alertEl,'Passwords do not match.','error'); return; }
+      try {
+        const { ok, data } = await apiCall('/api/admin/staff','POST',{ username, email, password, role });
+        if (!ok) { showAlert(alertEl, data.message,'error'); return; }
+        showAlert(alertEl, `${role} account created for ${username}.`,'success');
+        resultEl.innerHTML = `<h4>Staff account created</h4><p><strong>Username:</strong> ${escHtml(data.user.username)}</p><p><strong>Role:</strong> ${escHtml(data.user.role)}</p><p><strong>Email:</strong> ${escHtml(data.user.email)}</p>`;
+        resultEl.classList.remove('hidden');
+        e.target.reset();
+        document.getElementById('staffPwHint').textContent = '';
+        loadStaff();
+      } catch { showAlert(alertEl,'Network error.','error'); }
+    });
+
+    // ── Utilities ─────────────────────────────────────────────────────────
+    function showAlert(el, msg, type) { el.textContent = msg; el.className = `alert alert-${type}`; }
+    function fmtDate(d) { return d ? new Date(d).toLocaleDateString('en-GB',{ day:'numeric', month:'short', year:'numeric' }) : '—'; }
+    function escHtml(str) { return String(str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+    function togglePw(id) { const el = document.getElementById(id); el.type = el.type === 'password' ? 'text' : 'password'; }
+    function copyId(text, label) {
+      navigator.clipboard.writeText(text).then(() => {
+        const ga = document.getElementById('globalAlert');
+        ga.textContent = `${label} copied: ${text}`;
+        ga.className = 'alert alert-success';
+        setTimeout(() => ga.className = 'alert hidden', 3000);
+      });
+    }
+
+    loadTransactions();
+  </script>
+</body>
+</html>

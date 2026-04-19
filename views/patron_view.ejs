@@ -1,0 +1,341 @@
+<%# --- File: views/patron_view.ejs --- %>
+<%# Public patron catalog — calls GET /api/search to browse books. %>
+<%# Authenticated patrons can initiate checkout requests (POST /api/transactions/checkout). %>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LMS — Library Catalog</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
+</head>
+<body class="catalog-page">
+
+  <!-- ── Top Navigation ─────────────────────────────────────────────────── -->
+  <nav class="topnav">
+    <div class="topnav-inner">
+      <a href="/" class="nav-logo">◈ Bibliotheque</a>
+      <div class="nav-links">
+        <span id="navUserLabel" class="nav-user"></span>
+        <a href="/dashboard" id="navDashboard" class="nav-link hidden">Dashboard</a>
+        <button id="navLogout" class="btn btn-ghost btn-sm hidden">Logout</button>
+        <a href="/login" id="navLogin" class="btn btn-outline btn-sm">Sign In</a>
+      </div>
+    </div>
+  </nav>
+
+  <!-- ── Hero Search ────────────────────────────────────────────────────── -->
+  <header class="catalog-hero">
+    <h1 class="catalog-hero-title">Explore Our Collection</h1>
+    <p class="catalog-hero-sub">Search thousands of books by title, author, or genre</p>
+    <form id="searchForm" class="search-bar-form">
+      <input
+        type="text"
+        id="searchQuery"
+        class="search-bar-input"
+        placeholder="Search by title or author…"
+        autocomplete="off"
+      />
+      <select id="searchGenre" class="search-bar-select">
+        <option value="">All Genres</option>
+        <option>Fiction</option>
+        <option>Non-Fiction</option>
+        <option>Science</option>
+        <option>History</option>
+        <option>Technology</option>
+        <option>Biography</option>
+        <option>Philosophy</option>
+        <option>Children</option>
+      </select>
+      <label class="search-bar-toggle">
+        <input type="checkbox" id="availableOnly" />
+        Available only
+      </label>
+      <button type="submit" class="btn btn-primary">Search</button>
+    </form>
+  </header>
+
+  <!-- ── Main Content ───────────────────────────────────────────────────── -->
+  <main class="catalog-main">
+    <div id="statusBar" class="status-bar hidden"></div>
+
+    <!-- Results count -->
+    <div id="resultsHeader" class="results-header hidden">
+      <span id="resultsCount"></span>
+      <span id="pagination" class="pagination-info"></span>
+    </div>
+
+    <!-- Book grid -->
+    <div id="bookGrid" class="book-grid">
+      <div class="catalog-empty-state">
+        <div class="empty-icon">📚</div>
+        <p>Use the search bar above to explore our collection.</p>
+      </div>
+    </div>
+
+    <!-- Load more -->
+    <div id="paginationControls" class="pagination-controls hidden">
+      <button id="prevPage" class="btn btn-outline">← Previous</button>
+      <span id="pageIndicator" class="page-indicator"></span>
+      <button id="nextPage" class="btn btn-outline">Next →</button>
+    </div>
+  </main>
+
+  <!-- ── Checkout Modal ─────────────────────────────────────────────────── -->
+  <div id="checkoutModal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modalTitle" class="modal-title">Request Checkout</h2>
+        <button class="modal-close" id="closeModal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="modalBookTitle" class="modal-book-title"></p>
+        <div class="form-group">
+          <label class="form-label" for="memberIdInput">Your Member ID</label>
+          <input type="text" id="memberIdInput" class="form-input" placeholder="e.g. 64c3f1a2b7e4d3001f2a3c4d" />
+          <small class="form-hint">Enter your Member document ID. Ask the librarian if unsure.</small>
+        </div>
+        <div id="checkoutAlert" class="alert hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" id="cancelModal">Cancel</button>
+        <button class="btn btn-primary" id="confirmCheckout">Confirm Checkout</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ── Auth state ────────────────────────────────────────────────────────
+    const token    = localStorage.getItem('lms_token');
+    const userRaw  = localStorage.getItem('lms_user');
+    const user     = userRaw ? JSON.parse(userRaw) : null;
+    let membership;
+    
+    //to fetch membership info for the logged in user (if any) and cache it in localStorage. This is used to display member-specific info and to provide the member ID when checking out books.
+    async function fetchMembership() {
+      try {
+        membership = JSON.parse(localStorage.getItem('lms_membership'));
+        if (!membership) {
+          const res = await fetch('/api/member/me', {
+            method: 'GET',
+            headers: { 'Authorization': `Bearer ${token}` }
+          });
+
+          if (res.ok) {
+            membership = await res.json();
+            console.log(membership);
+            localStorage.setItem('lms_membership', JSON.stringify(membership.member));
+          } else {
+            localStorage.clear();
+                      }
+        }
+      } catch (err) {
+        localStorage.removeItem('lms_membership');
+      }
+    }
+    // ── Initial load: show all books ──────────────────────────────────────
+    (async () => {
+      if (token && user) await fetchMembership();
+      await runSearch();
+    })();
+    // Update nav based on auth state
+    const navUser      = document.getElementById('navUserLabel');
+    const navLogout    = document.getElementById('navLogout');
+    const navLogin     = document.getElementById('navLogin');
+    const navDashboard = document.getElementById('navDashboard');
+
+    if (user) {
+      navUser.textContent = `👤 ${user.username} (${user.role}) ${membership? '🪪 '+membership.id:"" }`;
+      navLogin.classList.add('hidden');
+      navLogout.classList.remove('hidden');
+      if (user.role === 'Admin' || user.role === 'Librarian') {
+        navDashboard.classList.remove('hidden');
+      }
+    }
+
+    navLogout.addEventListener('click', () => {
+      localStorage.clear();
+      window.location.href = '/login';
+    });
+
+    // ── Pagination state ──────────────────────────────────────────────────
+    let currentPage  = 1;
+    let totalPages   = 1;
+    let currentQuery = {};
+
+    // ── Search form ───────────────────────────────────────────────────────
+    async function runSearch(resetPage = true) {
+      if (resetPage) currentPage = 1;
+
+      const q         = document.getElementById('searchQuery').value.trim();
+      const genre     = document.getElementById('searchGenre').value;
+      const available = document.getElementById('availableOnly').checked;
+
+      const params = new URLSearchParams({ page: currentPage, limit: 12 });
+      if (q)         params.set('q', q);
+      if (genre)     params.set('genre', genre);
+      if (available) params.set('available', 'true');
+
+      currentQuery = params;
+
+      const statusBar = document.getElementById('statusBar');
+      statusBar.textContent = 'Searching…';
+      statusBar.className   = 'status-bar status-info';
+
+      try {
+        const res  = await fetch(`/api/search?${params}`);
+        const data = await res.json();
+
+        if (!data.success) throw new Error(data.message);
+
+        totalPages = data.pages || 1;
+        renderBooks(data.books, data.total);
+        statusBar.className = 'status-bar hidden';
+      } catch (err) {
+        statusBar.textContent = `Error: ${err.message}`;
+        statusBar.className   = 'status-bar status-error';
+      }
+    }
+    document.getElementById('searchForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      currentPage = 1;
+      await runSearch();
+    });
+
+    document.getElementById('prevPage').addEventListener('click', async () => {
+      if (currentPage > 1) { currentPage--; await runSearch(false); }
+    });
+    document.getElementById('nextPage').addEventListener('click', async () => {
+      if (currentPage < totalPages) { currentPage++; await runSearch(false); }
+    });
+
+
+    // ── Render book grid ──────────────────────────────────────────────────
+    function renderBooks(books, total) {
+      const grid          = document.getElementById('bookGrid');
+      const resultsHeader = document.getElementById('resultsHeader');
+      const resultsCount  = document.getElementById('resultsCount');
+      const paginationCtl = document.getElementById('paginationControls');
+      const pageIndicator = document.getElementById('pageIndicator');
+
+      resultsCount.textContent  = `${total} result${total !== 1 ? 's' : ''}`;
+      resultsHeader.classList.remove('hidden');
+
+      if (books.length === 0) {
+        grid.innerHTML = `
+          <div class="catalog-empty-state">
+            <div class="empty-icon">🔍</div>
+            <p>No books found matching your search. Try different terms.</p>
+          </div>`;
+        paginationCtl.classList.add('hidden');
+        return;
+      }
+
+      grid.innerHTML = books.map(book => `
+        <article class="book-card" data-id="${book._id}">
+          <div class="book-cover" style="${book.coverImageUrl ? `background-image:url('${book.coverImageUrl}')` : ''}">
+            ${!book.coverImageUrl ? `<div class="book-cover-placeholder"><span>${book.title.charAt(0)}</span></div>` : ''}
+            <span class="badge ${book.availableCopies > 0 ? 'badge-available' : 'badge-unavailable'}">
+              ${book.availableCopies > 0 ? `${book.availableCopies} available` : 'Checked Out'}
+            </span>
+          </div>
+          <div class="book-info">
+            <h3 class="book-title" title="${escHtml(book.title)}">${escHtml(book.title)}</h3>
+            <p class="book-author">${escHtml(book.author)}</p>
+            <div class="book-meta">
+              ${book.genre   ? `<span class="tag">${escHtml(book.genre)}</span>` : ''}
+              ${book.publicationYear ? `<span class="tag">${book.publicationYear}</span>` : ''}
+            </div>
+            <p class="book-isbn">ISBN: ${escHtml(book.isbn)}</p>
+           
+          </div>
+        </article>
+      `).join('');
+
+      // Checkout button handlers
+      grid.querySelectorAll('.btn-checkout:not(:disabled)').forEach(btn => {
+        btn.addEventListener('click', () => openCheckoutModal(btn.dataset.id, btn.dataset.title));
+      });
+
+      // Pagination controls
+      document.getElementById('prevPage').disabled = currentPage <= 1;
+      document.getElementById('nextPage').disabled = currentPage >= totalPages;
+      pageIndicator.textContent = `Page ${currentPage} of ${totalPages}`;
+      paginationCtl.classList.toggle('hidden', totalPages <= 1);
+    }
+
+    function escHtml(str) {
+      return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    // ── Checkout modal ────────────────────────────────────────────────────
+    let checkoutBookId = null;
+
+    function openCheckoutModal(bookId, bookTitle) {
+      checkoutBookId = bookId;
+      document.getElementById('modalBookTitle').textContent = `"${bookTitle}"`;
+      document.getElementById('memberIdInput').value        = '';
+      document.getElementById('checkoutAlert').className    = 'alert hidden';
+      document.getElementById('checkoutModal').classList.remove('hidden');
+      document.getElementById('memberIdInput').focus();
+    }
+
+    document.getElementById('closeModal').addEventListener('click',  closeModal);
+    document.getElementById('cancelModal').addEventListener('click', closeModal);
+    document.getElementById('checkoutModal').addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeModal();
+    });
+
+    function closeModal() {
+      document.getElementById('checkoutModal').classList.add('hidden');
+      checkoutBookId = null;
+    }
+
+    document.getElementById('confirmCheckout').addEventListener('click', async () => {
+      const memberId   = document.getElementById('memberIdInput').value.trim();
+      const alertEl    = document.getElementById('checkoutAlert');
+
+      if (!memberId) {
+        alertEl.textContent = 'Please enter your Member ID.';
+        alertEl.className   = 'alert alert-error';
+        return;
+      }
+
+      if (!token) {
+        alertEl.textContent = 'You must be logged in to check out books.';
+        alertEl.className   = 'alert alert-error';
+        return;
+      }
+
+      try {
+        const res  = await fetch('/api/transactions/checkout', {
+          method:  'POST',
+          headers: {
+            'Content-Type':  'application/json',
+            'Authorization': `Bearer ${token}`,
+          },
+          body: JSON.stringify({ book_id: checkoutBookId, member_id: memberId }),
+        });
+        const data = await res.json();
+
+        if (!res.ok || !data.success) {
+          alertEl.textContent = data.message || 'Checkout failed.';
+          alertEl.className   = 'alert alert-error';
+          return;
+        }
+
+        alertEl.textContent = data.message;
+        alertEl.className   = 'alert alert-success';
+        setTimeout(() => { closeModal(); runSearch(false); }, 1500);
+      } catch (err) {
+        alertEl.textContent = 'Network error. Please try again.';
+        alertEl.className   = 'alert alert-error';
+      }
+    });
+
+
+  </script>
+</body>
+</html>
